@@ -1,65 +1,69 @@
 import cv2
 import mediapipe as mp
-import numpy as np
 import pygame
-import math
 import time
 
-# Init
+# -------------------------
+# Initialize MediaPipe and Pygame
+# -------------------------
 mp_hands = mp.solutions.hands
 hands = mp_hands.Hands(max_num_hands=2, min_detection_confidence=0.7)
 mp_draw = mp.solutions.drawing_utils
+
 pygame.init()
 pygame.mixer.init()
 
-# Load music files
-chords = {
-    0: pygame.mixer.Sound("sounds/1.mp3"),
-    1: pygame.mixer.Sound("sounds/2.mp3"),
-    2: pygame.mixer.Sound("sounds/EM.mp3"),
-    3: pygame.mixer.Sound("sounds/GM.mp3"),
-    4: pygame.mixer.Sound("sounds/3.mp3"),
-    5: pygame.mixer.Sound("sounds/4.mp3")
+# -------------------------
+# Load chord sounds
+# -------------------------
+major_chords = {
+    0: {"sound": pygame.mixer.Sound("sounds/C_Major.wav"), "name": "C Major"},
+    1: {"sound": pygame.mixer.Sound("sounds/D_Major.wav"), "name": "D Major"},
+    2: {"sound": pygame.mixer.Sound("sounds/E_Major.wav"), "name": "E Major"},
+    3: {"sound": pygame.mixer.Sound("sounds/F_Major.wav"), "name": "F Major"},
+    4: {"sound": pygame.mixer.Sound("sounds/G_Major.wav"), "name": "G Major"},
+    5: {"sound": pygame.mixer.Sound("sounds/A_Major.wav"), "name": "A Major"},
 }
 
-# Count fingers
+minor_chords = {
+    0: {"sound": pygame.mixer.Sound("sounds/A_Minor.wav"), "name": "A Minor"},
+    1: {"sound": pygame.mixer.Sound("sounds/B_Minor.wav"), "name": "B Minor"},
+    2: {"sound": pygame.mixer.Sound("sounds/D_Minor.wav"), "name": "D Minor"},
+    3: {"sound": pygame.mixer.Sound("sounds/E_Minor.wav"), "name": "E Minor"},
+}
+
+# Start in MAJOR mode
+is_major_mode = True
+
+# -------------------------
+# Finger counting function (with hand type)
+# -------------------------
 def count_fingers(hand_landmarks, hand_type):
     tips = [4, 8, 12, 16, 20]
     fingers = []
 
-    # Thumb
+    # Thumb logic depends on left/right hand
     if hand_type == "Right":
         fingers.append(hand_landmarks.landmark[tips[0]].x < hand_landmarks.landmark[tips[0] - 1].x)
     else:
         fingers.append(hand_landmarks.landmark[tips[0]].x > hand_landmarks.landmark[tips[0] - 1].x)
 
-    # 4 fingers
+    # Other four fingers
     for tip in tips[1:]:
         fingers.append(hand_landmarks.landmark[tip].y < hand_landmarks.landmark[tip - 2].y)
 
     return fingers.count(True)
 
-# Detect strum = right hand vel
-last_strum_y = None
-last_strum_time = 0
-def detect_strum(y):
-    global last_strum_y, last_strum_time
-    if last_strum_y is None:
-        last_strum_y = y
-        return False
-
-    speed = abs(y - last_strum_y)
-    last_strum_y = y
-
-    current_time = time.time()
-    if speed > 0.03 and current_time - last_strum_time > 0.5:
-        last_strum_time = current_time
-        return True
-    return False
-
-
+# -------------------------
+# Main loop
+# -------------------------
 cap = cv2.VideoCapture(0)
-current_chord = 0
+
+last_strum_time = 0
+cooldown = 1.0  # seconds
+last_y = None
+active_chord = None
+
 while cap.isOpened():
     success, img = cap.read()
     if not success:
@@ -69,28 +73,58 @@ while cap.isOpened():
     img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     results = hands.process(img_rgb)
 
+    current_chords = major_chords if is_major_mode else minor_chords
+    message = "Show left hand chord + right hand strum"
+    current_time = time.time()
+
     if results.multi_hand_landmarks and results.multi_handedness:
+        left_hand = None
+        right_hand = None
+
+        # Detect which hand is which
         for hand_landmarks, handedness in zip(results.multi_hand_landmarks, results.multi_handedness):
-            hand_type = handedness.classification[0].label
+            label = handedness.classification[0].label
+            if label == "Left":
+                left_hand = hand_landmarks
+            elif label == "Right":
+                right_hand = hand_landmarks
+
+        # Draw both hands
+        for hand_landmarks in results.multi_hand_landmarks:
             mp_draw.draw_landmarks(img, hand_landmarks, mp_hands.HAND_CONNECTIONS)
 
-            cx = int(hand_landmarks.landmark[0].x * img.shape[1])
-            cy = int(hand_landmarks.landmark[0].y * img.shape[0])
-
-            if hand_type == "Left":
-                # Left hand = chord
-                current_chord = count_fingers(hand_landmarks, hand_type)
-                cv2.putText(img, f"Chord: {current_chord}", (10, 50),
+        # Detect chord from left hand
+        if left_hand:
+            chord_value = count_fingers(left_hand, "Left")
+            if chord_value in current_chords:
+                active_chord = chord_value
+                cv2.putText(img, f"Chord: {current_chords[chord_value]['name']}", (10, 50),
                             cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-            else:
-                # Right hand = strum
-                if detect_strum(hand_landmarks.landmark[0].y):
-                    chords[current_chord].play()
-                    cv2.putText(img, "Strum!", (400, 50),
-                                cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
+
+        # Detect strumming motion from right hand
+        if right_hand:
+            wrist_y = right_hand.landmark[0].y  # Wrist landmark
+            if last_y is not None:
+                if wrist_y - last_y > 0.04 and active_chord is not None:  # Downward strum
+                    if current_time - last_strum_time > cooldown:
+                        current_chords[active_chord]["sound"].play()
+                        message = f"Strummed: {current_chords[active_chord]['name']}"
+                        last_strum_time = current_time
+            last_y = wrist_y
+
+    # Display mode and status
+    mode_text = "Mode: MAJOR" if is_major_mode else "Mode: MINOR"
+    cv2.putText(img, mode_text, (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
+    cv2.putText(img, message, (10, 140), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
 
     cv2.imshow("Air Guitar 🎸", img)
-    if cv2.waitKey(1) == ord('q'):
+
+    # Keyboard control
+    key = cv2.waitKey(1) & 0xFF
+    if key == ord('m'):  # toggle major/minor
+        is_major_mode = not is_major_mode
+        print("Switched to", "MAJOR" if is_major_mode else "MINOR", "mode")
+    elif key == ord('q'):
         break
 
 cap.release()
