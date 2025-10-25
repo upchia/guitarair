@@ -14,26 +14,16 @@ pygame.init()
 pygame.mixer.init()
 
 # -------------------------
-# Load chord sounds
+# Load chord sounds (C Major Pentatonic-based)
 # -------------------------
-major_chords = {
+chords = {
     0: {"sound": pygame.mixer.Sound("sounds/C_Major.wav"), "name": "C Major"},
-    1: {"sound": pygame.mixer.Sound("sounds/D_Major.wav"), "name": "D Major"},
-    2: {"sound": pygame.mixer.Sound("sounds/E_Major.wav"), "name": "E Major"},
+    1: {"sound": pygame.mixer.Sound("sounds/D_Minor.wav"), "name": "D Minor"},
+    2: {"sound": pygame.mixer.Sound("sounds/E_Minor.wav"), "name": "E Minor"},
     3: {"sound": pygame.mixer.Sound("sounds/F_Major.wav"), "name": "F Major"},
     4: {"sound": pygame.mixer.Sound("sounds/G_Major.wav"), "name": "G Major"},
-    5: {"sound": pygame.mixer.Sound("sounds/A_Major.wav"), "name": "A Major"},
+    5: {"sound": pygame.mixer.Sound("sounds/A_Minor.wav"), "name": "A Minor"},
 }
-
-minor_chords = {
-    0: {"sound": pygame.mixer.Sound("sounds/A_Minor.wav"), "name": "A Minor"},
-    1: {"sound": pygame.mixer.Sound("sounds/B_Minor.wav"), "name": "B Minor"},
-    2: {"sound": pygame.mixer.Sound("sounds/D_Minor.wav"), "name": "D Minor"},
-    3: {"sound": pygame.mixer.Sound("sounds/E_Minor.wav"), "name": "E Minor"},
-}
-
-# Start in MAJOR mode
-is_major_mode = True
 
 # -------------------------
 # Finger counting function (with hand type)
@@ -60,7 +50,7 @@ def count_fingers(hand_landmarks, hand_type):
 cap = cv2.VideoCapture(0)
 
 last_strum_time = 0
-cooldown = 1.0  # seconds
+cooldown = 1.0  # seconds between strums
 last_y = None
 active_chord = None
 
@@ -73,7 +63,6 @@ while cap.isOpened():
     img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     results = hands.process(img_rgb)
 
-    current_chords = major_chords if is_major_mode else minor_chords
     message = "Show left hand chord + right hand strum"
     current_time = time.time()
 
@@ -96,35 +85,30 @@ while cap.isOpened():
         # Detect chord from left hand
         if left_hand:
             chord_value = count_fingers(left_hand, "Left")
-            if chord_value in current_chords:
+            if chord_value in chords:
                 active_chord = chord_value
-                cv2.putText(img, f"Chord: {current_chords[chord_value]['name']}", (10, 50),
+                cv2.putText(img, f"Chord: {chords[chord_value]['name']}", (10, 50),
                             cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
 
         # Detect strumming motion from right hand
         if right_hand:
-            wrist_y = right_hand.landmark[0].y  # Wrist landmark
+            wrist_y = right_hand.landmark[0].y  # Wrist landmark (y position)
             if last_y is not None:
-                if wrist_y - last_y > 0.04 and active_chord is not None:  # Downward strum
+                # If moved downward quickly → strum
+                if wrist_y - last_y > 0.02 and active_chord is not None:
                     if current_time - last_strum_time > cooldown:
-                        current_chords[active_chord]["sound"].play()
-                        message = f"Strummed: {current_chords[active_chord]['name']}"
+                        chords[active_chord]["sound"].play()
+                        message = f"Strummed: {chords[active_chord]['name']}"
                         last_strum_time = current_time
             last_y = wrist_y
 
-    # Display mode and status
-    mode_text = "Mode: MAJOR" if is_major_mode else "Mode: MINOR"
-    cv2.putText(img, mode_text, (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
-    cv2.putText(img, message, (10, 140), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+    # Display info
+    cv2.putText(img, message, (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
 
     cv2.imshow("Air Guitar 🎸", img)
 
-    # Keyboard control
-    key = cv2.waitKey(1) & 0xFF
-    if key == ord('m'):  # toggle major/minor
-        is_major_mode = not is_major_mode
-        print("Switched to", "MAJOR" if is_major_mode else "MINOR", "mode")
-    elif key == ord('q'):
+    # Quit on 'q'
+    if cv2.waitKey(1) & 0xFF == ord('q'):
         break
 
 cap.release()
